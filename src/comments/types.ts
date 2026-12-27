@@ -95,6 +95,13 @@ export function nowStamp(): string {
 	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** A stored stamp in the reader's own date format. Hand-edited stamps show as they are. */
+export function readableStamp(stamp: string, locale?: string): string {
+	const date = new Date(stamp);
+	if (!/^\d{4}-\d{2}-\d{2}T/.test(stamp) || Number.isNaN(date.getTime())) return stamp;
+	return date.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+}
+
 /** Human-readable location, used as the sidecar section heading. */
 export function anchorLabel(anchor: Anchor): string {
 	switch (anchor.kind) {

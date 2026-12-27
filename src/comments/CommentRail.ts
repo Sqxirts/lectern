@@ -1,5 +1,5 @@
 import { HIGHLIGHT_CLASS } from "./anchoring";
-import type { PlacedComment, ScopeComment } from "./types";
+import { readableStamp, type PlacedComment, type ScopeComment } from "./types";
 
 const CARD_GAP = 8;
 const MIN_CARD_HEIGHT = 64;
@@ -57,7 +57,7 @@ export class CommentRail {
 	private placed: PlacedComment[] = [];
 	private cards = new Map<string, HTMLElement>();
 	private draftEl: HTMLElement | null = null;
-	private draftTop = 0;
+	private draftTop: () => number = () => 0;
 	private showResolved: boolean;
 	private focusedId: string | null = null;
 	private beside: RailBeside | null;
@@ -108,9 +108,9 @@ export class CommentRail {
 	}
 
 	/** Open an empty card for a selection that has not been saved yet. */
-	openDraft(topOffset: number): void {
+	openDraft(top: () => number): void {
 		this.closeDraft();
-		this.draftTop = topOffset;
+		this.draftTop = top;
 
 		const card = this.railEl.createDiv({ cls: "lectern-card is-draft" });
 		card.createDiv({ cls: "lectern-card-meta", text: "New comment" });
@@ -239,7 +239,8 @@ export class CommentRail {
 		card.toggleClass("is-highlight", highlightOnly);
 
 		const meta = card.createDiv({ cls: "lectern-card-meta" });
-		meta.createSpan({ text: highlightOnly ? `Highlight ${comment.created}`.trim() : comment.created || "" });
+		const when = readableStamp(comment.created);
+		meta.createSpan({ text: highlightOnly ? `Highlight ${when}`.trim() : when });
 		if (placed.orphaned) {
 			meta.createSpan({
 				cls: "lectern-badge",
@@ -376,7 +377,7 @@ export class CommentRail {
 			entries.push({ el: card, desired });
 		}
 
-		if (this.draftEl) entries.push({ el: this.draftEl, desired: this.draftTop });
+		if (this.draftEl) entries.push({ el: this.draftEl, desired: this.draftTop() });
 
 		entries.sort((a, b) => a.desired - b.desired);
 

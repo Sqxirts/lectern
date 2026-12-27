@@ -1,3 +1,4 @@
+import { readableStamp } from "../src/comments/types";
 import { describe, expect, it } from "vitest";
 import { findScopeBlocks, parseSidecar, serialiseSidecar, type ParsedSidecar } from "../src/comments/sidecarFormat";
 import type { ScopeComment } from "../src/comments/types";
@@ -142,5 +143,14 @@ describe("findScopeBlocks", () => {
 
 	it("ignores ordinary Obsidian comments", () => {
 		expect(findScopeBlocks("%%\nmy own comment\n%%\n\n%% inline %%")).toEqual([]);
+	});
+});
+
+describe("readableStamp", () => {
+	it("formats stored stamps and leaves anything else alone", () => {
+		expect(readableStamp("2026-12-26T23:53", "en-US")).toMatch(/^Dec 26, 2026, 11:53\sPM$/);
+		expect(readableStamp("last Tuesday")).toBe("last Tuesday");
+		expect(readableStamp("2026-99-99T00:00")).toBe("2026-99-99T00:00");
+		expect(readableStamp("")).toBe("");
 	});
 });

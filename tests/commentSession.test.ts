@@ -4,6 +4,7 @@ import {
 	type CommentHost,
 	type CommentRailLike,
 	type CommentStoreLike,
+	type RemovedComment,
 } from "../src/comments/CommentSession";
 import type { Anchor, PlacedComment, ScopeComment } from "../src/comments/types";
 
@@ -20,7 +21,15 @@ class FakeStore implements CommentStoreLike<string> {
 	async update(id: string, changes: Partial<Pick<ScopeComment, "body" | "status">>) {
 		Object.assign(this.comments.find((c) => c.id === id)!, changes);
 	}
-	async remove(id: string) { this.comments = this.comments.filter((c) => c.id !== id); }
+	async remove(id: string) {
+		const index = this.comments.findIndex((c) => c.id === id);
+		return index < 0 ? null : { comment: this.comments.splice(index, 1)[0], index };
+	}
+	async restore(r: RemovedComment) {
+		if (this.failRestore) throw new Error("write failed");
+		this.comments.splice(r.index, 0, r.comment);
+	}
+	failRestore = false;
 	sidecarFile() { return this.file; }
 }
 
@@ -30,7 +39,7 @@ class FakeRail implements CommentRailLike {
 	layouts = 0;
 	destroyed = false;
 	setComments(p: PlacedComment[]) { this.placed = p; }
-	openDraft(top: number) { this.draftTop = top; }
+	openDraft(top: () => number) { this.draftTop = top(); }
 	closeDraft() { this.draftTop = null; }
 	layout() { this.layouts++; }
 	onScroll() {}
@@ -52,6 +61,8 @@ describe("CommentSession", () => {
 	let notices: string[];
 	let opened: string[];
 	let changed: number;
+	let draftsClosed: number;
+	let undos: { message: string; undo: () => void }[];
 	let blocked: string | null;
 	let anchorable: boolean;
 	let session: CommentSession<string>;
@@ -74,6 +85,8 @@ describe("CommentSession", () => {
 		notices = [];
 		opened = [];
 		changed = 0;
+		draftsClosed = 0;
+		undos = [];
 		blocked = null;
 		anchorable = true;
 
@@ -82,12 +95,14 @@ describe("CommentSession", () => {
 			blockedReason: () => blocked,
 			buildAnchor: () => (anchorable ? ANCHOR : null),
 			place: (cs) => cs.map((c) => ({ comment: c, elements: [], orphaned: false })),
-			draftTop: () => 42,
+			trackDraft: () => () => 42,
+			draftClosed: () => draftsClosed++,
 			changed: () => changed++,
 		};
 
 		session = new CommentSession<string>(host, store, () => rail, {
 			notify: (m) => notices.push(m),
+			offerUndo: (message, undo) => undos.push({ message, undo }),
 			openNote: async (f) => { opened.push(f); },
 			getSelection: () => window.getSelection(),
 		});
@@ -225,6 +240,43 @@ describe("CommentSession", () => {
 		await session.deleteComment("b");
 		expect(rail.placed.map((p) => p.comment.id)).toEqual(["a"]);
 		expect(changed).toBe(2);
+	});
+
+	it("offers an undo after a delete that puts the comment back", async () => {
+		await session.deleteComment("a");
+		expect(undos.map((u) => u.message)).toEqual(["Comment deleted."]);
+		undos[0].undo();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(rail.placed.map((p) => p.comment.id)).toEqual(["a", "b"]);
+		expect(changed).toBe(2);
+	});
+
+	it("offers the undo again when restoring fails", async () => {
+		await session.deleteComment("a");
+		store.failRestore = true;
+		undos[0].undo();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(notices).toEqual(["Could not bring the comment back. Try again."]);
+		expect(undos).toHaveLength(2);
+	});
+
+	it("offers no undo when there was nothing to delete", async () => {
+		await session.deleteComment("missing");
+		expect(undos).toEqual([]);
+	});
+
+	it("tells the host when a draft ends, saved or cancelled", async () => {
+		select(document.getElementById("line")!);
+		session.startComment();
+		draftsClosed = 0;
+		session.cancelDraft();
+		expect(draftsClosed).toBe(1);
+		select(document.getElementById("line")!);
+		session.startComment();
+		draftsClosed = 0;
+		await session.commitDraft("note");
+		expect(draftsClosed).toBe(1);
 	});
 
 	it("says so when there is no sidecar to open", async () => {

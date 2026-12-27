@@ -679,6 +679,11 @@ td.lectern-highlight {
 	color: var(--text-muted);
 }
 
+/* The button in the "Comment deleted." notice. */
+.lectern-undo {
+	margin-left: 12px;
+}
+
 /* A highlight with no note: just the meta line and the buttons. */
 .lectern-card.is-highlight .lectern-card-body:empty {
 	display: none;

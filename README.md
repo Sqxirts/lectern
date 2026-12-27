@@ -24,7 +24,7 @@
 - **Highlight without a note.** Select text and run **Highlight selection** (or the toolbar button). The card shows **Add note** if you change your mind.
 - **Comments on PDFs too,** inside Obsidian's own PDF viewer. Right-click a selection and pick **Highlight and comment**. Page links, search and thumbnails keep working.
 - **A comment index.** **Open the comment index** makes a Base listing every annotated file with its open and resolved counts, busiest first.
-- **Export to markdown.** **Export** in the toolbar copies a deck, Word document or workbook as markdown, or saves it as a note next to the file (`Name (export).md`). Re-exporting refreshes that note and never overwrites one you wrote.
+- **Export to markdown.** **Export** in the toolbar copies a deck, Word document or workbook as markdown, or saves it as a note next to the file (`Name (export).md`). Re-exporting refreshes that note, unless you have edited it: then your version stays and the new export gets a number.
 - **Your files are never modified.** Comments go to a sidecar note in `File-Notes/`, so they show up in search, backlinks and sync like any other note. In the note, each comment links back to its spot in the file.
 
 ## Install
@@ -90,7 +90,7 @@ On **Windows only**, slides that contain old Windows vector images (EMF/WMF), wh
 
 - Slide fidelity is practical, not pixel-perfect. No SmartArt, animations, embedded media or 3D, and fonts are not embedded. That is the trade for selectable text.
 - PDF comments need a text layer, so scanned PDFs can't be commented. One comment can't span two pages, and PDF embeds inside notes (`![[x.pdf]]`) aren't covered.
-- PDF comments use Obsidian internals that aren't public API (tested on Obsidian 1.14.4). If an update breaks them, the feature switches itself off with a notice and the viewer keeps working. It also stays off while PDF++ is enabled.
+- PDF comments use Obsidian internals that aren't public API (tested on Obsidian 1.14.4 and 1.16.2). If an update breaks them, the feature switches itself off with a notice and the viewer keeps working. It also stays off while PDF++ is enabled.
 - Code files can be commented in read mode only.
 - Markdown export keeps headings, paragraphs, lists, tables and bold or italic text. Images, text boxes, footnotes and Word comments are left out.
 - Spreadsheets are capped at 5,000 rows and 256 columns per sheet.

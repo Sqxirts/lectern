@@ -98,7 +98,8 @@ class SlowStore implements CommentStoreLike<string> {
 		this.comments.push(c);
 	}
 	async update() {}
-	async remove() {}
+	async remove() { return null; }
+	async restore() {}
 	sidecarFile() { return null; }
 }
 
@@ -110,7 +111,7 @@ function session(store: SlowStore, notices: string[] = []) {
 		blockedReason: () => null,
 		buildAnchor: () => ANCHOR,
 		place: (cs) => cs.map((c) => ({ comment: c, elements: [], orphaned: false })),
-		draftTop: () => 0,
+		trackDraft: () => () => 0,
 		changed: () => {},
 	};
 	let rails = 0;
@@ -120,6 +121,7 @@ function session(store: SlowStore, notices: string[] = []) {
 	};
 	const s = new CommentSession<string>(host, store, () => { rails++; return rail; }, {
 		notify: (m) => notices.push(m),
+		offerUndo: () => {},
 		openNote: async () => {},
 		getSelection: () => window.getSelection(),
 	});
@@ -168,6 +170,47 @@ describe("CommentSession races", () => {
 		store.fail = false;
 		await s.commitDraft("retry me");
 		expect(store.comments.map((c) => c.body)).toEqual(["retry me"]);
+	});
+});
+
+describe("CommentStore: undoing a delete", () => {
+	const ids = async (s: CommentStore) => (await s.load()).map((c) => c.id);
+
+	it("puts the comment back in its old position with everything it had", async () => {
+		const { list: [a] } = stores(1);
+		for (const id of ["one", "two", "three"]) await a.add(comment(id));
+		await a.update("two", { status: "resolved" });
+		const removed = await a.remove("two");
+		expect(await ids(a)).toEqual(["one", "three"]);
+		await a.restore(removed!);
+		expect(await ids(a)).toEqual(["one", "two", "three"]);
+		expect(a.comments[1]).toMatchObject({ status: "resolved", body: "note two", anchor: ANCHOR });
+	});
+
+	it("brings back the last comment after its sidecar was trashed", async () => {
+		const { vault, list: [a] } = stores(1);
+		await a.add(comment("only"));
+		const removed = await a.remove("only");
+		expect(vault.files.size).toBe(0);
+		await a.restore(removed!);
+		expect(await ids(a)).toEqual(["only"]);
+	});
+
+	it("keeps comments added since, and never restores twice", async () => {
+		const { list: [a, b] } = stores(2);
+		await a.add(comment("x"));
+		const removed = await a.remove("x");
+		await b.add(comment("y"));
+		await a.restore(removed!);
+		await a.restore(removed!);
+		expect(await ids(a)).toEqual(["x", "y"]);
+	});
+
+	it("reports nothing removed when another pane got there first", async () => {
+		const { list: [a, b] } = stores(2);
+		await a.add(comment("x"));
+		await b.remove("x");
+		expect(await a.remove("x")).toBeNull();
 	});
 });
 
