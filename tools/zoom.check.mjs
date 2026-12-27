@@ -2,7 +2,8 @@
  * Drive the real ZoomController in Chrome, wired the way LecternView wires it
  * (ResizeObserver -> measure), with the real stylesheet and slide-sized cards.
  * Catches the feedback loop where one click of + inflated the "natural" width
- * on every re-measure and the slides drifted off screen.
+ * on every re-measure and the slides drifted off screen, and the one where a
+ * long speaker note widened its card and threw the slides out of line.
  *
  * Usage: node tools/zoom.check.mjs [ZoomController.ts] [styles.css]
  */
@@ -32,7 +33,7 @@ ${styles}
 <div class="lectern-container" style="height:100vh;display:flex;flex-direction:column">
   <div class="lectern-wrapper lectern-pptx-active" style="flex:1">
     <div class="lectern-sizer"><div class="lectern-content">
-      ${[1, 2, 3].map((n) => `<div class="lectern-slide-card"><div class="lectern-slide" style="width:1280px;height:720px">Slide ${n}</div></div>`).join("")}
+      ${[1, 2, 3].map((n) => `<div class="lectern-slide-card"><div class="lectern-slide" style="width:1280px;height:720px">Slide ${n}</div>${n === 2 ? `<div class="lectern-slide-notes"><p>${"A long speaker note on one line. ".repeat(20)}</p></div>` : ""}</div>`).join("")}
     </div></div>
   </div>
   <div class="ind"></div>
@@ -62,6 +63,7 @@ const state = () =>
 		const slide = document.querySelector(".lectern-slide").getBoundingClientRect();
 		const onScreen = slide.right > wrap.left && slide.left < wrap.right && slide.bottom > wrap.top && slide.top < wrap.bottom;
 		const w = document.querySelector(".lectern-wrapper");
+		const lefts = [...document.querySelectorAll(".lectern-slide")].map((s) => s.getBoundingClientRect().left);
 		const cs = getComputedStyle(w);
 		const usableCenter = wrap.left + parseFloat(cs.paddingLeft) + (w.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) / 2;
 		return {
@@ -75,6 +77,8 @@ const state = () =>
 			// Can the slide's left edge be scrolled back into view?
 			leftReachable: slide.left + w.scrollLeft >= wrap.left - 1,
 			onScreen,
+			// Widest gap between slide left edges; they should form one column.
+			stagger: Math.round(Math.max(...lefts) - Math.min(...lefts)),
 		};
 	});
 
@@ -105,6 +109,7 @@ console.log(JSON.stringify(results, null, 1));
 const fails = [];
 for (const [k, r] of Object.entries(results)) {
 	if (Math.abs(r.offCentre) > 3) fails.push(`${k}: slide is ${r.offCentre}px off centre`);
+	if (r.stagger > 1) fails.push(`${k}: slides are ${r.stagger}px out of line`);
 	if (!r.leftReachable) fails.push(`${k}: slide's left edge cannot be scrolled to`);
 }
 if (results.plus3.level !== 1.3 || Math.abs(results.plus3.slideW - 1664) > 2) fails.push("+ x3 should give a 1664px slide at 130%");

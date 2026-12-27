@@ -570,8 +570,14 @@
 	box-shadow: 0 1px 8px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
+/*
+ * The content is max-content wide, so an unwrapped note used to set the card's
+ * width: one long paragraph made its card several slides wide, slides no longer
+ * lined up, and the open-time fit shrank the deck. Inline-size containment
+ * leaves the note out of that sum, so it takes the slide's width and wraps.
+ */
 .lectern-slide-notes {
-	max-width: 100%;
+	contain: inline-size;
 	padding: 10px 14px;
 	border-left: 3px solid var(--lectern-accent);
 	background: var(--background-secondary);
