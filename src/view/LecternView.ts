@@ -10,6 +10,7 @@ import { Toolbar } from "./Toolbar";
 import { ZoomController } from "./ZoomController";
 import { FIND_SHORTCUT, FindController } from "../find/FindController";
 import { saveExport } from "../export/exportNote";
+import { showUndoNotice } from "../comments/undoNotice";
 import { CommentStore } from "../comments/CommentStore";
 import { CommentRail } from "../comments/CommentRail";
 import { CommentSession, type CommentHost } from "../comments/CommentSession";
@@ -127,6 +128,7 @@ export class LecternView extends FileView {
 			(delegate) => new CommentRail(this.wrapper, this.content, delegate, this.settings.showResolvedByDefault),
 			{
 				notify: (message) => new Notice(message),
+				offerUndo: showUndoNotice,
 				openNote: async (note) => {
 					await this.app.workspace.getLeaf("split").openFile(note);
 				},
@@ -239,9 +241,16 @@ export class LecternView extends FileView {
 					return { comment, elements: result.elements, orphaned: result.orphaned };
 				});
 			},
-			draftTop: (range) => {
-				const box = range.getBoundingClientRect();
-				return box.top - this.wrapper.getBoundingClientRect().top + this.wrapper.scrollTop;
+			trackDraft: (range) => {
+				let last = 0;
+				return () => {
+					const box = range.getBoundingClientRect();
+					// A redraw can detach the range, which then measures as an empty box at 0,0.
+					if (box.width > 0 || box.height > 0) {
+						last = box.top - this.wrapper.getBoundingClientRect().top + this.wrapper.scrollTop;
+					}
+					return last;
+				};
 			},
 			changed: () => this.refreshToolbar(),
 		};
@@ -273,8 +282,8 @@ export class LecternView extends FileView {
 		const markdown = await this.exportText();
 		if (!file || markdown === null) return;
 		try {
-			const note = await saveExport(this.app, file, markdown);
-			new Notice(`Saved ${note.path}`);
+			const { note, kept } = await saveExport(this.app, file, markdown);
+			new Notice(kept ? `Saved ${note.path}. ${kept.name} has your edits, so it was left alone.` : `Saved ${note.path}`);
 			await this.app.workspace.getLeaf("split").openFile(note);
 		} catch (error) {
 			new Notice("Could not save the note. See the console for details.");

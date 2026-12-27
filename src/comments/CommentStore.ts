@@ -1,4 +1,5 @@
 import { App, TFile, normalizePath } from "obsidian";
+import type { RemovedComment } from "./CommentSession";
 import type { ScopeComment } from "./types";
 import { parseSidecar, serialiseSidecar, type ParsedSidecar } from "./sidecarFormat";
 
@@ -71,11 +72,21 @@ export class CommentStore {
 		});
 	}
 
-	async remove(id: string): Promise<void> {
+	async remove(id: string): Promise<RemovedComment | null> {
+		let removed: RemovedComment | null = null;
 		await this.mutate((parsed) => {
-			const before = parsed.comments.length;
-			parsed.comments = parsed.comments.filter((c) => c.id !== id);
-			if (parsed.comments.length === before) return false;
+			const index = parsed.comments.findIndex((c) => c.id === id);
+			if (index < 0) return false;
+			removed = { comment: parsed.comments[index], index };
+			parsed.comments.splice(index, 1);
+		});
+		return removed;
+	}
+
+	async restore({ comment, index }: RemovedComment): Promise<void> {
+		await this.mutate((parsed) => {
+			if (parsed.comments.some((c) => c.id === comment.id)) return false;
+			parsed.comments.splice(index, 0, comment);
 		});
 	}
 

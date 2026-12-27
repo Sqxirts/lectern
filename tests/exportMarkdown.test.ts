@@ -4,7 +4,7 @@ import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { docxToMarkdown, rowsToMarkdownTable } from "../src/export/docxMarkdown";
 import { workbookToMarkdown } from "../src/export/xlsxMarkdown";
-import { exportNoteContent, exportNotePath, isLecternExport } from "../src/export/exportNote";
+import { exportNoteContent, exportNotePath, isLecternExport, isUntouchedExport, saveExport } from "../src/export/exportNote";
 
 function fixture(name: string): ArrayBuffer {
 	const buffer = readFileSync(join(__dirname, "..", "fixtures", "out", name));
@@ -110,5 +110,40 @@ describe("export note", () => {
 		// The frontmatter must be valid YAML with the source path intact.
 		const front = text.split("---")[1];
 		expect(front).toContain('source: "Notes/Deck.pptx"');
+	});
+
+	it("tells an untouched export from an edited one", () => {
+		const text = exportNoteContent("Notes/Deck.pptx", "Deck", "## Slide 1\n\nHi");
+		expect(isUntouchedExport(text)).toBe(true);
+		expect(isUntouchedExport(text.replace(/\n/g, "\r\n"))).toBe(true);
+		expect(isUntouchedExport(text + "my note")).toBe(false);
+		expect(isUntouchedExport(text.replace("tags:\n", "tags:\n  - exam\n"))).toBe(false);
+		// Written before the hash existed: no way to tell, so assume edited.
+		expect(isUntouchedExport(text.replace(/lectern_hash.*\n/, ""))).toBe(false);
+	});
+
+	it("refreshes an untouched export but never replaces an edited one", async () => {
+		const files = new Map<string, string>();
+		const app = { vault: {
+			getFileByPath: (path: string) => (files.has(path) ? { path } : null),
+			create: async (path: string, data: string) => { files.set(path, data); return { path }; },
+			process: async (f: { path: string }, fn: (s: string) => string) => { files.set(f.path, fn(files.get(f.path)!)); },
+		} } as never;
+		const first = "Notes/Deck (export).md";
+		const second = "Notes/Deck (export 2).md";
+
+		await saveExport(app, source, "v1");
+		expect(await saveExport(app, source, "v2")).toMatchObject({ note: { path: first }, kept: null });
+		expect(files.get(first)).toContain("v2");
+
+		const edited = files.get(first)! + "my own notes\n";
+		files.set(first, edited);
+		expect(await saveExport(app, source, "v3")).toMatchObject({ note: { path: second }, kept: { path: first } });
+		expect(files.get(first)).toBe(edited);
+
+		// Later exports keep refreshing the numbered one rather than piling up.
+		await saveExport(app, source, "v4");
+		expect([...files.keys()]).toEqual([first, second]);
+		expect(files.get(second)).toContain("v4");
 	});
 });

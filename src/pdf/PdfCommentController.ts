@@ -3,7 +3,8 @@ import type { LecternSettings } from "../settings";
 import { CommentRail } from "../comments/CommentRail";
 import { CommentSession, type CommentHost } from "../comments/CommentSession";
 import { CommentStore } from "../comments/CommentStore";
-import type { PdfAnchor, PlacedComment, ScopeComment } from "../comments/types";
+import { showUndoNotice } from "../comments/undoNotice";
+import type { Anchor, PdfAnchor, PlacedComment, ScopeComment } from "../comments/types";
 import { PdfPageText, buildPdfAnchor, resolvePdfAnchor, type PdfPlacement, type PdfSpan } from "./pdfAnchoring";
 import { pageElementOf, rangeToSpan } from "./pdfDom";
 import { PDF_BOX_CLASS, clearPage, drawBoxes, drawMarker, renderedTextDivs } from "./pdfHighlights";
@@ -14,6 +15,16 @@ const STRIP_WIDTH = 260 + 32;
 
 /** Re-resolve when the stored anchor changes, e.g. after a hand edit and reload. */
 const keyOf = (anchor: PdfAnchor): string => JSON.stringify(anchor);
+
+/** Id for the highlight under an unsaved comment. Saved ids start with "c" and a timestamp. */
+const DRAFT_ID = "draft";
+
+interface Draft {
+	span: PdfSpan;
+	elements: HTMLElement[];
+	/** Last known card position, for when the page is mid-redraw. */
+	top: number;
+}
 
 interface Resolved {
 	key: string;
@@ -49,6 +60,7 @@ export class PdfCommentController {
 	private pageBoxes = new Map<number, number[]>();
 	private resolved = new Map<string, Resolved>();
 	private placed: PlacedComment[] = [];
+	private draft: Draft | null = null;
 	private resolving: Promise<void> | null = null;
 	private destroyed = false;
 
@@ -117,6 +129,7 @@ export class PdfCommentController {
 				}),
 			{
 				notify: (message) => new Notice(message),
+				offerUndo: showUndoNotice,
 				openNote: async (note) => {
 					await this.app.workspace.getLeaf("split").openFile(note);
 				},
@@ -195,14 +208,46 @@ export class PdfCommentController {
 			blockedReason: () => null,
 			buildAnchor: (range) => this.anchorFromRange(range),
 			place: (comments) => this.place(comments),
-			draftTop: (range) => {
-				const container = this.pdf.viewer.container;
-				return range.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
-			},
+			trackDraft: (range, anchor) => this.trackDraft(range, anchor),
+			draftClosed: () => this.clearDraft(),
 			changed: () => {
 				/* no toolbar of our own inside the PDF view */
 			},
 		};
+	}
+
+	/**
+	 * Highlight the text a draft is about and keep the card level with it.
+	 *
+	 * Opening the card narrows the scroller, and PDF.js then rescales the page
+	 * and rebuilds its text layer. That moves the text, detaches the range and
+	 * drops the selection, so the card is placed from our own boxes instead.
+	 */
+	private trackDraft(range: Range, anchor: Anchor): () => number {
+		const container = this.pdf.viewer.container;
+		const topOf = (box: DOMRect) => box.top - container.getBoundingClientRect().top + container.scrollTop;
+		const top = topOf(range.getBoundingClientRect());
+		if (anchor.kind !== "pdf" || !anchor.selection) return () => top;
+
+		const [startItem, startOffset, endItem, endOffset] = anchor.selection;
+		const draft: Draft = { span: { page: anchor.page, startItem, startOffset, endItem, endOffset }, elements: [], top };
+		this.draft = draft;
+		this.drawDraft();
+		return () => {
+			const box = draft.elements[0];
+			if (box?.isConnected) draft.top = topOf(box.getBoundingClientRect());
+			return draft.top;
+		};
+	}
+
+	private drawDraft(): void {
+		if (this.draft) this.draft.elements = this.draw(DRAFT_ID, false, this.draft.span);
+	}
+
+	private clearDraft(): void {
+		const page = this.draft && this.pdf.viewer.getPageView(this.draft.span.page - 1);
+		if (page) clearPage(page, DRAFT_ID);
+		this.draft = null;
 	}
 
 	private anchorFromRange(range: Range): PdfAnchor | null {
@@ -245,8 +290,9 @@ export class PdfCommentController {
 				return { comment, elements: [], orphaned: false };
 			}
 			if (!entry.placement.span) return { comment, elements: [], orphaned: true };
-			return { comment, elements: this.draw(comment, entry.placement.span), orphaned: false };
+			return { comment, elements: this.drawComment(comment, entry.placement.span), orphaned: false };
 		});
+		this.drawDraft(); // clearPage above took it too
 
 		if (missing) void this.resolveMissing(comments);
 		return this.placed;
@@ -310,14 +356,18 @@ export class PdfCommentController {
 	}
 
 	/** Boxes if the page's text layer exists, else a marker at the text's estimated height. */
-	private draw(comment: ScopeComment, span: PdfSpan): HTMLElement[] {
+	private draw(id: string, resolved: boolean, span: PdfSpan): HTMLElement[] {
 		const page = this.pdf.viewer.getPageView(span.page - 1);
 		if (!page) return [];
 
-		const boxes = drawBoxes(page, comment.id, span, comment.status === "resolved");
+		const boxes = drawBoxes(page, id, span, resolved);
 		if (boxes.length > 0) return boxes;
 
-		return [drawMarker(page, comment.id, this.estimateTop(span) ?? 0)];
+		return [drawMarker(page, id, this.estimateTop(span) ?? 0)];
+	}
+
+	private drawComment(comment: ScopeComment, span: PdfSpan): HTMLElement[] {
+		return this.draw(comment.id, comment.status === "resolved", span);
 	}
 
 	private estimateTop(span: PdfSpan): number | null {
@@ -337,10 +387,14 @@ export class PdfCommentController {
 		for (const placed of this.placed) {
 			const span = this.resolved.get(placed.comment.id)?.placement.span;
 			if (!span || span.page !== page.id) continue;
-			const fresh = this.draw(placed.comment, span);
+			const fresh = this.drawComment(placed.comment, span);
 			// Mutate in place: the rail holds these same objects, and rebuilding the
 			// cards would throw away a comment someone is in the middle of editing.
 			placed.elements.splice(0, placed.elements.length, ...fresh);
+			changed = true;
+		}
+		if (this.draft?.span.page === page.id) {
+			this.drawDraft();
 			changed = true;
 		}
 		if (changed) this.session?.layout();
@@ -360,7 +414,11 @@ export class PdfCommentController {
 			if (placed.elements.length === 0 || placed.elements[0].isConnected) continue;
 			const span = this.resolved.get(placed.comment.id)?.placement.span;
 			if (!span) continue;
-			placed.elements.splice(0, placed.elements.length, ...this.draw(placed.comment, span));
+			placed.elements.splice(0, placed.elements.length, ...this.drawComment(placed.comment, span));
+			changed = true;
+		}
+		if (this.draft?.elements.length && !this.draft.elements[0].isConnected) {
+			this.drawDraft();
 			changed = true;
 		}
 		if (changed) this.session?.layout();

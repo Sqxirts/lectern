@@ -25,10 +25,21 @@ export interface CommentHost {
 	buildAnchor(range: Range): Anchor | null;
 	/** Clear old highlights, then find and highlight every comment. */
 	place(comments: ScopeComment[]): PlacedComment[];
-	/** Where a draft card for this selection should sit, in rail coordinates. */
-	draftTop(range: Range): number;
+	/**
+	 * Start following the text a draft is about. The result is asked on every
+	 * layout for where the card should sit, in rail coordinates, because opening
+	 * the card can itself move the text (the PDF viewer refits to make room).
+	 */
+	trackDraft(range: Range, anchor: Anchor): () => number;
+	/** The draft was saved or dropped. */
+	draftClosed?(): void;
 	/** Comment counts changed; the toolbar shows them. */
 	changed(): void;
+}
+
+export interface RemovedComment {
+	comment: ScopeComment;
+	index: number;
 }
 
 /** The parts of CommentStore the session uses. */
@@ -37,14 +48,17 @@ export interface CommentStoreLike<F = unknown> {
 	load(): Promise<ScopeComment[]>;
 	add(comment: ScopeComment): Promise<void>;
 	update(id: string, changes: Partial<Pick<ScopeComment, "body" | "status">>): Promise<void>;
-	remove(id: string): Promise<void>;
+	/** What was removed and where it was, for undo. Null if it was already gone. */
+	remove(id: string): Promise<RemovedComment | null>;
+	/** Put a removed comment back where it was. */
+	restore(removed: RemovedComment): Promise<void>;
 	sidecarFile(): F | null;
 }
 
 /** The parts of CommentRail the session drives. */
 export interface CommentRailLike {
 	setComments(placed: PlacedComment[]): void;
-	openDraft(topOffset: number): void;
+	openDraft(top: () => number): void;
 	closeDraft(): void;
 	layout(): void;
 	onScroll(): void;
@@ -57,6 +71,8 @@ export interface CommentRailLike {
 
 export interface SessionServices<F = unknown> {
 	notify(message: string): void;
+	/** Say what happened, with a way back for a few seconds. */
+	offerUndo(message: string, undo: () => void): void;
 	/** Open the sidecar note, e.g. in a split. */
 	openNote(file: F): Promise<void>;
 	/** Injected so tests can hand in a selection without a real window. */
@@ -183,7 +199,8 @@ export class CommentSession<F = unknown> implements RailDelegate {
 		if (!found) return;
 
 		this.draftAnchor = found.anchor;
-		this.rail.openDraft(this.host.draftTop(found.range));
+		this.host.draftClosed?.(); // a draft that was still open is being replaced
+		this.rail.openDraft(this.host.trackDraft(found.range, found.anchor));
 	}
 
 	/**
@@ -239,6 +256,7 @@ export class CommentSession<F = unknown> implements RailDelegate {
 			return;
 		}
 
+		this.host.draftClosed?.();
 		this.rail?.closeDraft();
 		this.services.getSelection()?.removeAllRanges();
 		this.place();
@@ -247,6 +265,7 @@ export class CommentSession<F = unknown> implements RailDelegate {
 
 	cancelDraft(): void {
 		this.draftAnchor = null;
+		this.host.draftClosed?.();
 		this.rail?.closeDraft();
 		this.rail?.layout();
 	}
@@ -263,7 +282,25 @@ export class CommentSession<F = unknown> implements RailDelegate {
 	}
 
 	async deleteComment(id: string): Promise<void> {
-		await this.store.remove(id);
+		const removed = await this.store.remove(id);
+		this.place();
+		this.host.changed();
+		if (!removed) return;
+		const what = removed.comment.body.trim() ? "Comment" : "Highlight";
+		this.services.offerUndo(`${what} deleted.`, () => void this.undoDelete(removed));
+	}
+
+	private async undoDelete(removed: RemovedComment): Promise<void> {
+		try {
+			// Works after the file was closed too: the store only needs the sidecar.
+			await this.store.restore(removed);
+		} catch (error) {
+			this.services.notify("Could not bring the comment back. Try again.");
+			console.error("[lectern] undo delete failed", error);
+			this.services.offerUndo("Comment deleted.", () => void this.undoDelete(removed));
+			return;
+		}
+		if (this.destroyed) return;
 		this.place();
 		this.host.changed();
 	}
