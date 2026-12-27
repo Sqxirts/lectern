@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/demo.gif" alt="Selecting a line on a PowerPoint slide and adding a margin comment, then doing the same on a PDF through the right-click menu, then opening the markdown note the comments are saved in" width="900">
+  <img src="docs/media/demo.gif" alt="Finding a word in a PowerPoint deck, commenting on one line and highlighting another, exporting the deck to markdown, commenting on a PDF through the right-click menu, then opening the comment index and the markdown note the comments are saved in" width="900">
 </p>
 
 ## What it does

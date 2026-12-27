@@ -20,4 +20,4 @@ python tools/demo/make_gif.py <frames-dir> docs/media/demo.gif 960
 
 Close that Obsidian afterwards. An open debug port lets any local process control it.
 
-`record.mjs` resizes the window to 1280x760 and sets the deck to 45% zoom, so the slide and the comment strip fit side by side. It draws its own cursor, because screencast frames don't include the OS cursor.
+`record.mjs` resizes the window to 1280x760 and sets the deck to 45% zoom, so the slide and the comment strip fit side by side. It draws its own cursor, because screencast frames don't include the OS cursor, and a caption in the header strip naming each step. A selector that no longer matches fails within 5 seconds.
